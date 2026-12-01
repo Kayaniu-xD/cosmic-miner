@@ -36,12 +36,13 @@ try
     string? latest = null;
     try
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get,
-            $"https://api.github.com/repos/{Owner}/{Repo}/commits/{Branch}");
-        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github.sha"));
-        using var resp = await http.SendAsync(req);
-        resp.EnsureSuccessStatusCode();
-        latest = (await resp.Content.ReadAsStringAsync()).Trim();
+        // git's own "list refs" endpoint: never cached (the REST API caches answers for 60s,
+        // which would hide a change you pushed a moment ago) and has no rate limit.
+        var refs = await http.GetStringAsync(
+            $"https://github.com/{Owner}/{Repo}.git/info/refs?service=git-upload-pack");
+        var m = System.Text.RegularExpressions.Regex.Match(refs, $@"([0-9a-f]{{40}}) refs/heads/{Branch}\b");
+        if (!m.Success) throw new InvalidOperationException($"branch '{Branch}' not found");
+        latest = m.Groups[1].Value;
     }
     catch (Exception ex)
     {
@@ -65,7 +66,7 @@ try
     {
         var zipPath = Path.Combine(tmp, "repo.zip");
         Console.WriteLine("Downloading...");
-        using (var resp = await http.GetAsync($"https://github.com/{Owner}/{Repo}/archive/refs/heads/{Branch}.zip",
+        using (var resp = await http.GetAsync($"https://github.com/{Owner}/{Repo}/archive/{latest ?? "refs/heads/" + Branch}.zip",
                    HttpCompletionOption.ResponseHeadersRead))
         {
             resp.EnsureSuccessStatusCode();
